@@ -1,4 +1,4 @@
-const CACHE_VERSION = "nexora-notes-v5";
+const CACHE_VERSION = "nexora-notes-v9";
 const RUNTIME_CACHE = "nexora-runtime-v1";
 const LOCAL_ASSETS = [
   "./",
@@ -18,7 +18,8 @@ const LIBRARY_ASSETS = [
 self.addEventListener("install", event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_VERSION);
-    await cache.addAll(LOCAL_ASSETS);
+    const localRequests = LOCAL_ASSETS.map(asset => new Request(new URL(asset, self.registration.scope), { cache: "reload" }));
+    await cache.addAll(localRequests);
     const results = await Promise.allSettled(LIBRARY_ASSETS.map(async url => {
       const request = new Request(url, { mode: "cors", cache: "reload" });
       const response = await fetch(request);
