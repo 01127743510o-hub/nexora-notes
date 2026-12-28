@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#f5f2eb">
   <meta name="description" content="NEXORA Notes — مساحة هادئة لقراءة ملفات PDF والكتابة عليها، حتى دون اتصال.">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -92,6 +92,12 @@
       <button id="backButton" class="back-button" type="button" aria-label="العودة إلى المكتبة" title="العودة إلى المكتبة"><svg class="ui-icon" aria-hidden="true"><use href="#icon-back"></use></svg><span>المكتبة</span></button>
       <div class="reader-title-wrap"><span class="reader-bookmark-mark" aria-hidden="true">▤</span><span id="documentTitle" class="reader-title"></span><span id="saveState" class="save-state">محفوظ</span></div>
       <span id="readingProgressSummary" class="reading-progress-summary" aria-live="polite">0% · 0 / 0</span>
+      <div class="zoom-controls" role="group" aria-label="تكبير الصفحة">
+        <button id="zoomOutButton" class="reader-header-icon zoom-step-button" type="button" aria-label="تصغير" title="تصغير">−</button>
+        <output id="zoomLevel" class="zoom-level" aria-live="polite">100%</output>
+        <button id="zoomInButton" class="reader-header-icon zoom-step-button" type="button" aria-label="تكبير" title="تكبير">+</button>
+        <button id="zoomResetButton" class="reader-header-icon zoom-reset-button" type="button" aria-label="إعادة التكبير إلى 100%" title="إعادة إلى 100%">↺</button>
+      </div>
       <button id="timerToggleButton" class="reader-header-icon" type="button" aria-label="إظهار مؤقت المذاكرة" aria-pressed="false" title="مؤقت المذاكرة"><svg class="ui-icon" aria-hidden="true"><use href="#icon-clock"></use></svg></button>
     </header>
     <div id="readingProgress" class="reading-progress" role="progressbar" aria-label="تقدم القراءة" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -111,10 +117,14 @@
           <button id="timerHideButton" class="timer-control" type="button" aria-label="إخفاء المؤقت" title="إخفاء"><svg class="ui-icon" aria-hidden="true"><use href="#icon-close"></use></svg></button>
         </section>
         <div id="pagesViewport" class="pages-viewport">
-          <div id="pagesContainer" class="pages-container"></div>
+          <div id="pagesZoomSurface" class="pages-zoom-surface">
+            <div id="pagesContainer" class="pages-container"></div>
+          </div>
         </div>
         <div id="pageCounter" class="page-counter">— / —</div>
-        <div id="floatingToolbar" class="floating-toolbar" role="toolbar" aria-orientation="vertical" aria-label="أدوات الكتابة">
+      </div>
+    </div>
+    <div id="floatingToolbar" class="floating-toolbar" role="toolbar" aria-orientation="vertical" aria-label="أدوات الكتابة">
           <div class="dock-history" aria-label="سجل التعديلات">
             <button id="undoButton" class="dock-button tool-button" type="button" aria-label="تراجع" aria-keyshortcuts="Control+Z" data-tooltip="تراجع"><svg class="dock-icon" aria-hidden="true"><use href="#icon-undo"></use></svg></button>
             <button id="redoButton" class="dock-button tool-button" type="button" aria-label="إعادة" aria-keyshortcuts="Control+Y" data-tooltip="إعادة"><svg class="dock-icon" aria-hidden="true"><use href="#icon-redo"></use></svg></button>
@@ -151,9 +161,9 @@
           </div>
           <span class="dock-separator"></span>
           <div class="size-group" aria-label="سماكة القلم">
-            <button class="size-button" type="button" data-size="2" aria-label="سماكة رفيعة" aria-pressed="false" data-tooltip="سماكة رفيعة"><svg class="dock-icon size-icon" aria-hidden="true"><use href="#icon-small"></use></svg></button>
-            <button class="size-button active" type="button" data-size="4" aria-label="سماكة متوسطة" aria-pressed="true" data-tooltip="سماكة متوسطة"><svg class="dock-icon size-icon" aria-hidden="true"><use href="#icon-medium"></use></svg></button>
-            <button class="size-button" type="button" data-size="7" aria-label="سماكة عريضة" aria-pressed="false" data-tooltip="سماكة عريضة"><svg class="dock-icon size-icon" aria-hidden="true"><use href="#icon-large"></use></svg></button>
+            <button class="size-button" type="button" data-size="4" aria-label="سماكة رفيعة" aria-pressed="false" data-tooltip="سماكة رفيعة"><svg class="dock-icon size-icon" aria-hidden="true"><use href="#icon-small"></use></svg></button>
+            <button class="size-button active" type="button" data-size="8" aria-label="سماكة متوسطة" aria-pressed="true" data-tooltip="سماكة متوسطة"><svg class="dock-icon size-icon" aria-hidden="true"><use href="#icon-medium"></use></svg></button>
+            <button class="size-button" type="button" data-size="14" aria-label="سماكة عريضة" aria-pressed="false" data-tooltip="سماكة عريضة"><svg class="dock-icon size-icon" aria-hidden="true"><use href="#icon-large"></use></svg></button>
           </div>
           <button id="fingerDrawButton" class="dock-button finger-button" type="button" aria-pressed="false" data-tooltip="تفعيل الرسم بالإصبع"><svg class="dock-icon" aria-hidden="true"><use href="#icon-finger"></use></svg></button>
           <div id="selectionActions" class="selection-actions" aria-label="خيارات التحديد" hidden>
@@ -167,8 +177,6 @@
             <button id="insertPageButton" class="dock-button" type="button" aria-label="إضافة صفحة" data-tooltip="إضافة صفحة"><svg class="dock-icon" aria-hidden="true"><use href="#icon-page-add"></use></svg></button>
             <button id="exportButton" class="dock-button export-dock-button" type="button" aria-label="تصدير PDF" data-tooltip="تصدير PDF"><svg class="dock-icon" aria-hidden="true"><use href="#icon-export"></use></svg></button>
             <button id="dockLibraryButton" class="dock-button" type="button" aria-label="العودة إلى المكتبة" data-tooltip="المكتبة"><svg class="dock-icon" aria-hidden="true"><use href="#icon-book"></use></svg></button>
-          </div>
-        </div>
       </div>
     </div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>

@@ -120,7 +120,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(28, 98, 88, 
 
 .svg-definitions { position: absolute; width: 0; height: 0; overflow: hidden; }
 .ui-icon { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.reader-view { height: calc(100dvh - var(--topbar-height)); overflow: hidden; background: #e9e7e1; }
+.reader-view { height: calc(100dvh - var(--topbar-height)); overflow: visible; background: #e9e7e1; }
 .reader-header { height: var(--reader-header-height); padding: 0 19px; display: flex; align-items: center; justify-content: space-between; gap: 14px; border-bottom: 1px solid #dcd9d1; background: var(--surface-raised); backdrop-filter: blur(18px); }
 .back-button { display: flex; align-items: center; gap: 7px; padding: 8px; border: 0; border-radius: 9px; background: transparent; color: var(--green); font-size: 12px; font-weight: 600; }
 .back-button:hover { background: var(--green-soft); }
@@ -132,6 +132,10 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(28, 98, 88, 
 .reading-progress-summary { color: var(--muted); font: 10px var(--latin-font); white-space: nowrap; }
 .reader-header-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: 0 0 auto; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--green); }
 .reader-header-icon:hover, .reader-header-icon[aria-pressed="true"] { background: var(--green-soft); }
+.zoom-controls { display: flex; flex: 0 0 auto; align-items: center; gap: 3px; direction: ltr; }
+.zoom-step-button { width: 30px; height: 30px; border-radius: 9px; font-size: 19px; line-height: 1; }
+.zoom-level { min-width: 39px; color: var(--muted); font: 10px var(--latin-font); text-align: center; }
+.zoom-reset-button { width: 30px; height: 30px; font-size: 17px; }
 .reading-progress { position: fixed; z-index: 15; top: var(--topbar-height); right: 0; left: 0; height: 3px; overflow: hidden; background: #1c625814; }
 .reading-progress-fill { display: block; width: 0; height: 100%; background: linear-gradient(90deg, #90bca4, var(--green)); transition: width .25s ease; }
 .reader-body { display: flex; height: calc(100% - var(--reader-header-height)); }
@@ -150,12 +154,13 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(28, 98, 88, 
 .thumbnail-actions button.bookmarked { color: var(--ochre); }
 .thumbnail-actions button.remove-page { color: var(--terracotta); }
 .reader-stage { position: relative; min-width: 0; flex: 1; overflow: hidden; }
-.pages-viewport { position: absolute; inset: 0; overflow: auto; overscroll-behavior: none; scrollbar-color: #bdc4bb transparent; touch-action: pan-x pan-y pinch-zoom; }
-.pages-container { min-height: 100%; display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 20px 22px 80px; }
+.pages-viewport { position: absolute; inset: 0; overflow: auto; overscroll-behavior: none; scrollbar-color: #bdc4bb transparent; touch-action: none; direction: ltr; }
+.pages-zoom-surface { position: relative; display: flex; flex: 0 0 auto; align-items: flex-start; justify-content: center; }
+.pages-container { min-height: 0; display: flex; flex: 0 0 auto; flex-direction: column; align-items: center; gap: 18px; padding: 20px 22px 80px; direction: rtl; transform: scale(var(--page-zoom, 1)); transform-origin: top center; }
 .page-shell { position: relative; flex: 0 0 auto; width: min(var(--page-width, 794px), 100%); background: #fff; box-shadow: 0 5px 22px #27312718; }
 .page-pdf-canvas, .ink-layer { display: block; width: 100%; height: auto; }
 .page-pdf-canvas { min-height: 360px; }
-.ink-layer { position: absolute; inset: 0; touch-action: pan-x pan-y pinch-zoom; }
+.ink-layer { position: absolute; inset: 0; touch-action: none; }
 .finger-draw .ink-layer { touch-action: none; }
 .blank-page { width: 100%; aspect-ratio: 1 / 1.414; position: relative; background: #fff; }
 .blank-page.lined { background-image: repeating-linear-gradient(to bottom,transparent 0,transparent 34px,#e6ebed 35px); background-position: 0 36px; }
@@ -179,7 +184,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(28, 98, 88, 
 .reader-view.dock-right .pages-viewport { padding-right: 78px; }
 .reader-view.dock-right .page-counter { right: auto; left: 88px; }
 .floating-toolbar {
-  z-index: 7; position: fixed; top: calc(var(--topbar-height) + var(--reader-header-height) + 12px); bottom: max(12px, env(safe-area-inset-bottom));
+  z-index: 9999; position: fixed; top: calc(var(--topbar-height) + var(--reader-header-height) + 12px); bottom: max(12px, env(safe-area-inset-bottom));
   left: 14px; width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 9px 6px;
   border: 1px solid #ffffffb8; border-radius: 17px; background: rgba(255, 253, 248, .92);
   box-shadow: 0 12px 38px #23312b25, inset 0 1px #fff; backdrop-filter: blur(16px);
@@ -306,7 +311,10 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(28, 98, 88, 
   .reader-title-wrap { gap: 6px; }
   .reader-title { max-width: 29vw; font-size: 11px; }
   .save-state { display: none; }
-  .reading-progress-summary { max-width: 118px; overflow: hidden; font-size: 9px; text-overflow: ellipsis; }
+  .reading-progress-summary { display: none; }
+  .zoom-controls { gap: 1px; }
+  .zoom-step-button, .zoom-reset-button { width: 28px; height: 29px; }
+  .zoom-level { min-width: 34px; font-size: 9px; }
   .study-timer { top: calc(var(--topbar-height) + var(--reader-header-height) + 6px); right: calc(var(--thumbnail-rail-width) + 8px); }
   .reader-view.rail-collapsed .study-timer { right: 8px; }
   .reader-view.dock-right .study-timer { right: auto; left: 8px; }
@@ -338,6 +346,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(28, 98, 88, 
   .search-box input { min-width: 0; }
   .search-box:focus-within { width: min(200px, 52vw); }
   .reader-bookmark-mark { display: none; }
+  .reader-title { max-width: 22vw; }
   :root { --thumbnail-rail-width: 102px; }
   .thumbnail-rail { width: var(--thumbnail-rail-width); flex-basis: var(--thumbnail-rail-width); }
   .pages-container { padding-inline: 3px; }

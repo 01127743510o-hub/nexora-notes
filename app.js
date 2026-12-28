@@ -23,9 +23,14 @@ const state = {
   selection: new Set(),
   selectionBounds: null,
   gesture: null,
+  zoom: 1,
+  touchPoints: new Map(),
+  touchPan: null,
+  pinch: null,
   pageObserver: null,
   visibleObserver: null,
   thumbnailObserver: null,
+  zoomObserver: null,
   saveTimer: 0,
   saveQueue: Promise.resolve(),
   toastTimer: 0,
@@ -36,7 +41,7 @@ const state = {
 };
 
 let currentColor = "#202b28";
-let currentSize = 4;
+let currentSize = 8;
 let activeColorSource = "auto";
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -51,6 +56,7 @@ const elements = {
   title: $("#documentTitle"),
   saveState: $("#saveState"),
   pagesViewport: $("#pagesViewport"),
+  zoomSurface: $("#pagesZoomSurface"),
   pages: $("#pagesContainer"),
   thumbnails: $("#thumbnailList"),
   rail: $("#thumbnailRail"),
@@ -85,6 +91,10 @@ const elements = {
   confirmMessage: $("#confirmMessage"),
   confirmAction: $("#confirmAction"),
   connection: $("#connectionStatus"),
+  zoomOut: $("#zoomOutButton"),
+  zoomIn: $("#zoomInButton"),
+  zoomReset: $("#zoomResetButton"),
+  zoomLevel: $("#zoomLevel"),
 };
 
 function openDatabase() {
@@ -281,7 +291,12 @@ async function openDocument(id) {
     elements.reader.hidden = false;
     elements.reader.classList.toggle("rail-collapsed", elements.rail.classList.contains("collapsed"));
     setDockSide(state.dockSide);
+    state.zoom = 1;
+    state.touchPoints.clear();
+    state.touchPan = null;
+    state.pinch = null;
     elements.pagesViewport.scrollTop = 0;
+    elements.pagesViewport.scrollLeft = 0;
     elements.reader.classList.toggle("finger-draw", state.fingerDraw);
     renderPages();
     renderThumbnails();
@@ -318,6 +333,7 @@ function renderPages() {
     const shell = makePageShell(page, index);
     elements.pages.append(shell);
   }
+  updateZoomSurface();
   state.pageObserver = new IntersectionObserver(entries => {
     for (const entry of entries) {
       if (!entry.isIntersecting) continue;
@@ -347,7 +363,7 @@ async function renderPage(shell) {
     pdfCanvas.dataset.rendering = "true";
     try {
       const pdfPage = await state.pdf.getPage(page.sourceIndex + 1);
-      const stageWidth = Math.max(220, elements.pagesViewport.clientWidth - 54);
+      const stageWidth = Math.max(220, getViewportContentWidth() - 54);
       const baseViewport = pdfPage.getViewport({ scale: 1 });
       const scale = Math.min(stageWidth / baseViewport.width, 1.45);
       const viewport = pdfPage.getViewport({ scale });
@@ -368,7 +384,7 @@ async function renderPage(shell) {
       pdfCanvas.dataset.rendering = "";
     }
   } else if (page.kind === "blank") {
-    const width = Math.max(220, Math.min(794, elements.pagesViewport.clientWidth - 54));
+    const width = Math.max(220, Math.min(794, getViewportContentWidth() - 54));
     shell.style.width = `min(${width}px, 100%)`;
     shell.style.aspectRatio = `${A4.width} / ${A4.height}`;
     const ink = $(".ink-layer", shell);
@@ -376,6 +392,7 @@ async function renderPage(shell) {
     ink.width = Math.ceil(width * pixelRatio);
     ink.height = Math.ceil(width * (A4.height / A4.width) * pixelRatio);
   }
+  updateZoomSurface();
   drawPage(page, shell);
   await renderThumbnail(page, shell.dataset.pageIndex);
 }
@@ -401,6 +418,54 @@ function updatePageCounter(index) {
   elements.progress.setAttribute("aria-valuenow", String(percent));
   elements.progress.setAttribute("aria-valuetext", `${percent}%، ${read} صفحات مقروءة، ${remaining} متبقية`);
   elements.progressSummary.textContent = `${percent}% · ${read}/${total} · ${remaining} متبقية`;
+}
+
+function getViewportContentWidth() {
+  const styles = getComputedStyle(elements.pagesViewport);
+  const horizontalPadding = parseFloat(styles.paddingLeft) + parseFloat(styles.paddingRight);
+  return Math.max(220, elements.pagesViewport.clientWidth - horizontalPadding);
+}
+
+function updateZoomControls() {
+  const percentage = `${Math.round(state.zoom * 100)}%`;
+  elements.zoomLevel.value = percentage;
+  elements.zoomLevel.textContent = percentage;
+  elements.zoomOut.disabled = state.zoom <= 0.5;
+  elements.zoomIn.disabled = state.zoom >= 3;
+}
+
+function updateZoomSurface() {
+  if (!elements.pages || !elements.zoomSurface) return;
+  const baseWidth = getViewportContentWidth();
+  elements.pages.style.width = `${baseWidth}px`;
+  elements.pages.style.setProperty("--page-zoom", String(state.zoom));
+  const baseHeight = Math.max(elements.pages.offsetHeight, elements.pages.scrollHeight, 1);
+  elements.zoomSurface.style.width = `${Math.max(baseWidth, baseWidth * state.zoom)}px`;
+  elements.zoomSurface.style.height = `${baseHeight * state.zoom}px`;
+  updateZoomControls();
+}
+
+function changeZoom(nextZoom, anchorX, anchorY) {
+  const next = Math.max(0.5, Math.min(3, Math.round(nextZoom * 100) / 100));
+  if (next === state.zoom) return;
+  const viewport = elements.pagesViewport;
+  const bounds = viewport.getBoundingClientRect();
+  const styles = getComputedStyle(viewport);
+  const contentLeft = bounds.left + viewport.clientLeft + parseFloat(styles.paddingLeft);
+  const contentTop = bounds.top + viewport.clientTop + parseFloat(styles.paddingTop);
+  const contentWidth = getViewportContentWidth();
+  const focalX = anchorX ?? contentLeft + contentWidth / 2;
+  const focalY = anchorY ?? contentTop + (viewport.clientHeight - parseFloat(styles.paddingTop) - parseFloat(styles.paddingBottom)) / 2;
+  const oldSurfaceWidth = Math.max(contentWidth, contentWidth * state.zoom);
+  const oldOffsetX = (oldSurfaceWidth - contentWidth * state.zoom) / 2;
+  const contentX = (focalX - contentLeft + viewport.scrollLeft - oldOffsetX) / state.zoom;
+  const contentY = (focalY - contentTop + viewport.scrollTop) / state.zoom;
+  state.zoom = next;
+  updateZoomSurface();
+  const newSurfaceWidth = Math.max(contentWidth, contentWidth * state.zoom);
+  const newOffsetX = (newSurfaceWidth - contentWidth * state.zoom) / 2;
+  viewport.scrollLeft = newOffsetX + contentX * state.zoom - (focalX - contentLeft);
+  viewport.scrollTop = contentY * state.zoom - (focalY - contentTop);
 }
 
 function renderThumbnails() {
@@ -512,7 +577,7 @@ function paintStrokes(context, strokes, width, height, pixelRatio = 1, selection
     const isHighlighter = stroke.tool === "highlighter";
     const outline = getStroke(points, {
       size: stroke.size * (isHighlighter ? 2 : 1),
-      thinning: isHighlighter ? 0.04 : stroke.pressureSensitive === false ? 0 : 0.68,
+      thinning: isHighlighter ? 0.04 : stroke.pressureSensitive === false ? 0 : 0.75,
       smoothing: 0.72,
       streamline: 0.48,
       simulatePressure: false,
@@ -852,7 +917,11 @@ function makeShapePoints(points, width, height) {
 }
 
 function eventPointPressure(event, previous, pressureSensitive = state.pressureSensitivity) {
-  if (event.pointerType === "pen") return pressureSensitive ? Math.max(0.08, Math.min(1, event.pressure || 0.08)) : 0.5;
+  if (event.pointerType === "pen") {
+    if (!pressureSensitive) return 0.5;
+    const rawPressure = Math.max(0.08, Math.min(1, event.pressure || 0.08));
+    return Math.pow(rawPressure, 0.7);
+  }
   if (event.pressure > 0.04) return Math.max(0.08, event.pressure);
   if (!previous) return 0.48;
   const distance = Math.hypot(event.clientX - previous.clientX, event.clientY - previous.clientY);
@@ -1033,6 +1102,12 @@ function cancelGesture(event) {
   const page = state.document?.pages.find(item => item.id === gesture.pageId);
   if (gesture.kind === "stroke") {
     if (page) page.history.past.pop();
+  } else if (gesture.kind === "eraser" || gesture.kind === "move") {
+    const previous = page?.history?.past.pop();
+    if (previous && page) {
+      page.strokes = structuredClone(previous.strokes || []);
+      page.images = structuredClone(previous.images || []);
+    }
   } else if (gesture.kind === "laser") {
     state.laserTrack = null;
     cancelAnimationFrame(state.laserFrame);
@@ -1176,7 +1251,7 @@ function setColor(color, source = "custom") {
 
 function setSize(size) {
   const normalized = Number(size);
-  if (![2, 4, 7].includes(normalized)) return;
+  if (![4, 8, 14].includes(normalized)) return;
   currentSize = normalized;
   $$(".size-button").forEach(button => {
     const active = Number(button.dataset.size) === normalized;
@@ -1459,6 +1534,85 @@ function setTheme() {
   if (activeColorSource === "auto") setColor(autoInkColor(), "auto");
 }
 
+function touchDistance(first, second) {
+  return Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY);
+}
+
+function captureTouchPointer(pointerId) {
+  if (elements.pagesViewport.hasPointerCapture(pointerId)) return;
+  elements.pagesViewport.setPointerCapture(pointerId);
+}
+
+function handleViewportPointerDown(event) {
+  if (event.pointerType !== "touch") return;
+  event.preventDefault();
+  if (state.touchLock) return;
+  state.touchPoints.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
+  if (state.touchPoints.size === 1) {
+    state.pinch = null;
+    if (state.fingerDraw) return;
+    state.touchPan = {
+      pointerId: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      scrollLeft: elements.pagesViewport.scrollLeft,
+      scrollTop: elements.pagesViewport.scrollTop,
+    };
+    captureTouchPointer(event.pointerId);
+    return;
+  }
+  const activeGesture = state.gesture;
+  if (activeGesture && state.touchPoints.has(activeGesture.pointerId)) cancelGesture({ pointerId: activeGesture.pointerId });
+  const points = [...state.touchPoints.values()];
+  state.pinch = { distance: Math.max(1, touchDistance(points[0], points[1])), zoom: state.zoom };
+  state.touchPan = null;
+  for (const pointerId of state.touchPoints.keys()) captureTouchPointer(pointerId);
+}
+
+function handleViewportPointerMove(event) {
+  if (event.pointerType !== "touch" || !state.touchPoints.has(event.pointerId)) return;
+  event.preventDefault();
+  if (state.touchLock) return;
+  const point = { clientX: event.clientX, clientY: event.clientY };
+  state.touchPoints.set(event.pointerId, point);
+  if (state.touchPoints.size >= 2 && state.pinch) {
+    const points = [...state.touchPoints.values()];
+    const distance = Math.max(1, touchDistance(points[0], points[1]));
+    const centerX = (points[0].clientX + points[1].clientX) / 2;
+    const centerY = (points[0].clientY + points[1].clientY) / 2;
+    changeZoom(state.pinch.zoom * distance / state.pinch.distance, centerX, centerY);
+    return;
+  }
+  if (state.fingerDraw && state.gesture?.pointerId === event.pointerId) return;
+  if (state.touchPan?.pointerId === event.pointerId) {
+    elements.pagesViewport.scrollLeft = state.touchPan.scrollLeft - (point.clientX - state.touchPan.clientX);
+    elements.pagesViewport.scrollTop = state.touchPan.scrollTop - (point.clientY - state.touchPan.clientY);
+  }
+}
+
+function handleViewportPointerEnd(event) {
+  if (event.pointerType !== "touch" || !state.touchPoints.has(event.pointerId)) return;
+  state.touchPoints.delete(event.pointerId);
+  if (state.touchPoints.size >= 2) {
+    const points = [...state.touchPoints.values()];
+    state.pinch = { distance: Math.max(1, touchDistance(points[0], points[1])), zoom: state.zoom };
+    return;
+  }
+  state.pinch = null;
+  const remaining = [...state.touchPoints.entries()][0];
+  if (remaining) {
+    state.touchPan = {
+      pointerId: remaining[0],
+      clientX: remaining[1].clientX,
+      clientY: remaining[1].clientY,
+      scrollLeft: elements.pagesViewport.scrollLeft,
+      scrollTop: elements.pagesViewport.scrollTop,
+    };
+  } else {
+    state.touchPan = null;
+  }
+}
+
 function attachEvents() {
   $$("[data-tooltip]", elements.toolbar).forEach(element => { element.title = element.dataset.tooltip; });
   document.body.append(elements.eraserOptions);
@@ -1513,6 +1667,16 @@ function attachEvents() {
     const card = event.target.closest(".thumbnail-card");
     if (card && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); scrollToPage(card.dataset.pageId); }
   });
+  elements.pagesViewport.addEventListener("pointerdown", handleViewportPointerDown, { capture: true });
+  elements.pagesViewport.addEventListener("pointermove", handleViewportPointerMove, { capture: true });
+  elements.pagesViewport.addEventListener("pointerup", handleViewportPointerEnd, { capture: true });
+  elements.pagesViewport.addEventListener("pointercancel", handleViewportPointerEnd, { capture: true });
+  elements.pagesViewport.addEventListener("lostpointercapture", handleViewportPointerEnd, { capture: true });
+  elements.zoomObserver = new ResizeObserver(updateZoomSurface);
+  elements.zoomObserver.observe(elements.pages);
+  elements.zoomOut.addEventListener("click", () => changeZoom(state.zoom - 0.1));
+  elements.zoomIn.addEventListener("click", () => changeZoom(state.zoom + 0.1));
+  elements.zoomReset.addEventListener("click", () => changeZoom(1));
   elements.pages.addEventListener("pointerdown", event => {
     const canvas = event.target.closest(".ink-layer");
     if (canvas) startGesture(event, canvas);
@@ -1625,6 +1789,7 @@ function attachEvents() {
   window.addEventListener("offline", updateConnection);
   window.addEventListener("resize", () => {
     if (!state.document) return;
+    updateZoomSurface();
     for (const shell of $$(".page-shell", elements.pages)) {
       const canvas = $(".page-pdf-canvas", shell);
       if (canvas?.dataset.rendered) {
