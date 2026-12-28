@@ -1,4 +1,4 @@
-const CACHE_VERSION = "nexora-notes-v10";
+const CACHE_VERSION = "nexora-notes-v13";
 const RUNTIME_CACHE = "nexora-runtime-v1";
 const LOCAL_ASSETS = [
   "./",

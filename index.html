@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#f5f2eb">
   <meta name="description" content="NEXORA Notes — مساحة هادئة لقراءة ملفات PDF والكتابة عليها، حتى دون اتصال.">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -178,6 +178,13 @@
             <button id="exportButton" class="dock-button export-dock-button" type="button" aria-label="تصدير PDF" data-tooltip="تصدير PDF"><svg class="dock-icon" aria-hidden="true"><use href="#icon-export"></use></svg></button>
             <button id="dockLibraryButton" class="dock-button" type="button" aria-label="العودة إلى المكتبة" data-tooltip="المكتبة"><svg class="dock-icon" aria-hidden="true"><use href="#icon-book"></use></svg></button>
       </div>
+    </div>
+    <div id="penNavRing" class="pen-nav-ring" aria-hidden="true" hidden></div>
+    <div id="penZoomControls" class="pen-zoom-controls" role="group" aria-label="تحكم القلم في التكبير" hidden>
+      <button id="penZoomInButton" type="button" aria-label="تكبير بالقلم">+</button>
+      <button id="penZoomOutButton" type="button" aria-label="تصغير بالقلم">−</button>
+      <output id="penZoomLevel" aria-live="polite">100%</output>
+      <button id="penZoomResetButton" class="pen-zoom-reset" type="button" aria-label="إعادة ضبط العرض">Reset</button>
     </div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <input id="pdfFileInput" type="file" accept="application/pdf,.pdf" hidden>

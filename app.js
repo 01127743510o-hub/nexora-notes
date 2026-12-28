@@ -24,6 +24,13 @@ const state = {
   selectionBounds: null,
   gesture: null,
   zoom: 1,
+  panX: 0,
+  panY: 0,
+  panAnimationFrame: 0,
+  isPenNavMode: false,
+  penNavTimer: 0,
+  penControlsHideTimer: 0,
+  penNavAnchor: null,
   touchPoints: new Map(),
   touchPan: null,
   pinch: null,
@@ -95,6 +102,12 @@ const elements = {
   zoomIn: $("#zoomInButton"),
   zoomReset: $("#zoomResetButton"),
   zoomLevel: $("#zoomLevel"),
+  penNavRing: $("#penNavRing"),
+  penZoomControls: $("#penZoomControls"),
+  penZoomIn: $("#penZoomInButton"),
+  penZoomOut: $("#penZoomOutButton"),
+  penZoomReset: $("#penZoomResetButton"),
+  penZoomLevel: $("#penZoomLevel"),
 };
 
 function openDatabase() {
@@ -291,7 +304,16 @@ async function openDocument(id) {
     elements.reader.hidden = false;
     elements.reader.classList.toggle("rail-collapsed", elements.rail.classList.contains("collapsed"));
     setDockSide(state.dockSide);
+    stopPanAnimation();
     state.zoom = 1;
+    state.panX = 0;
+    state.panY = 0;
+    clearPenNavTimer();
+    clearTimeout(state.penControlsHideTimer);
+    state.penControlsHideTimer = 0;
+    state.isPenNavMode = false;
+    elements.penNavRing.hidden = true;
+    elements.penZoomControls.hidden = true;
     state.touchPoints.clear();
     state.touchPan = null;
     state.pinch = null;
@@ -430,22 +452,59 @@ function updateZoomControls() {
   const percentage = `${Math.round(state.zoom * 100)}%`;
   elements.zoomLevel.value = percentage;
   elements.zoomLevel.textContent = percentage;
+  elements.penZoomLevel.value = percentage;
+  elements.penZoomLevel.textContent = percentage;
   elements.zoomOut.disabled = state.zoom <= 0.5;
   elements.zoomIn.disabled = state.zoom >= 3;
+  elements.penZoomIn.disabled = state.zoom >= 3;
+  elements.penZoomOut.disabled = state.zoom <= 0.5;
+}
+
+function getViewportContentSize() {
+  const styles = getComputedStyle(elements.pagesViewport);
+  return {
+    width: getViewportContentWidth(),
+    height: Math.max(1, elements.pagesViewport.clientHeight - parseFloat(styles.paddingTop) - parseFloat(styles.paddingBottom)),
+  };
+}
+
+function clampPagePan() {
+  const viewportSize = getViewportContentSize();
+  const contentWidth = elements.pages.offsetWidth * state.zoom;
+  const contentHeight = elements.pages.offsetHeight * state.zoom;
+  const remainingX = viewportSize.width - contentWidth;
+  const remainingY = viewportSize.height - contentHeight;
+  state.panX = remainingX >= 0 ? remainingX / 2 : Math.max(remainingX, Math.min(0, state.panX));
+  state.panY = remainingY >= 0 ? remainingY / 2 : Math.max(remainingY, Math.min(0, state.panY));
+}
+
+function applyPageTransform() {
+  elements.pages.style.setProperty("--pan-x", `${state.panX}px`);
+  elements.pages.style.setProperty("--pan-y", `${state.panY}px`);
+  elements.pages.style.setProperty("--page-zoom", String(state.zoom));
+}
+
+function setPagePan(panX, panY) {
+  state.panX = panX;
+  state.panY = panY;
+  clampPagePan();
+  applyPageTransform();
 }
 
 function updateZoomSurface() {
   if (!elements.pages || !elements.zoomSurface) return;
   const baseWidth = getViewportContentWidth();
   elements.pages.style.width = `${baseWidth}px`;
-  elements.pages.style.setProperty("--page-zoom", String(state.zoom));
   const baseHeight = Math.max(elements.pages.offsetHeight, elements.pages.scrollHeight, 1);
-  elements.zoomSurface.style.width = `${Math.max(baseWidth, baseWidth * state.zoom)}px`;
-  elements.zoomSurface.style.height = `${baseHeight * state.zoom}px`;
+  elements.zoomSurface.style.width = `${baseWidth}px`;
+  elements.zoomSurface.style.height = `${baseHeight}px`;
+  clampPagePan();
+  applyPageTransform();
   updateZoomControls();
 }
 
 function changeZoom(nextZoom, anchorX, anchorY) {
+  stopPanAnimation();
   const next = Math.max(0.5, Math.min(3, Math.round(nextZoom * 100) / 100));
   if (next === state.zoom) return;
   const viewport = elements.pagesViewport;
@@ -456,16 +515,26 @@ function changeZoom(nextZoom, anchorX, anchorY) {
   const contentWidth = getViewportContentWidth();
   const focalX = anchorX ?? contentLeft + contentWidth / 2;
   const focalY = anchorY ?? contentTop + (viewport.clientHeight - parseFloat(styles.paddingTop) - parseFloat(styles.paddingBottom)) / 2;
-  const oldSurfaceWidth = Math.max(contentWidth, contentWidth * state.zoom);
-  const oldOffsetX = (oldSurfaceWidth - contentWidth * state.zoom) / 2;
-  const contentX = (focalX - contentLeft + viewport.scrollLeft - oldOffsetX) / state.zoom;
-  const contentY = (focalY - contentTop + viewport.scrollTop) / state.zoom;
+  const contentX = (focalX - contentLeft - state.panX) / state.zoom;
+  const contentY = (focalY - contentTop - state.panY) / state.zoom;
   state.zoom = next;
+  state.panX = focalX - contentLeft - contentX * state.zoom;
+  state.panY = focalY - contentTop - contentY * state.zoom;
   updateZoomSurface();
-  const newSurfaceWidth = Math.max(contentWidth, contentWidth * state.zoom);
-  const newOffsetX = (newSurfaceWidth - contentWidth * state.zoom) / 2;
-  viewport.scrollLeft = newOffsetX + contentX * state.zoom - (focalX - contentLeft);
-  viewport.scrollTop = contentY * state.zoom - (focalY - contentTop);
+}
+
+function resetPageView() {
+  stopPanAnimation();
+  state.zoom = 1;
+  state.panX = 0;
+  state.panY = 0;
+  updateZoomSurface();
+}
+
+function stopPanAnimation() {
+  if (!state.panAnimationFrame) return;
+  cancelAnimationFrame(state.panAnimationFrame);
+  state.panAnimationFrame = 0;
 }
 
 function renderThumbnails() {
@@ -930,12 +999,70 @@ function eventPointPressure(event, previous, pressureSensitive = state.pressureS
   return Math.max(0.18, Math.min(0.78, 0.75 - speed * 0.12));
 }
 
+function clearPenNavTimer() {
+  clearTimeout(state.penNavTimer);
+  state.penNavTimer = 0;
+}
+
+function positionPenNavControls(clientX, clientY) {
+  state.penNavAnchor = { x: clientX, y: clientY };
+  elements.penNavRing.style.left = `${clientX}px`;
+  elements.penNavRing.style.top = `${clientY}px`;
+  elements.penZoomControls.hidden = false;
+  const width = elements.penZoomControls.offsetWidth;
+  const height = elements.penZoomControls.offsetHeight;
+  const margin = 10;
+  const gap = 18;
+  let left = clientX + gap;
+  let top = clientY + gap;
+  if (left + width > window.innerWidth - margin) left = clientX - width - gap;
+  if (top + height > window.innerHeight - margin) top = clientY - height - gap;
+  elements.penZoomControls.style.left = `${Math.max(margin, Math.min(window.innerWidth - width - margin, left))}px`;
+  elements.penZoomControls.style.top = `${Math.max(margin, Math.min(window.innerHeight - height - margin, top))}px`;
+}
+
+function schedulePenControlsHide() {
+  clearTimeout(state.penControlsHideTimer);
+  state.penControlsHideTimer = setTimeout(() => {
+    state.penControlsHideTimer = 0;
+    if (state.isPenNavMode) return;
+    elements.penZoomControls.hidden = true;
+    elements.penNavRing.hidden = true;
+  }, 2500);
+}
+
+function activatePenNavMode(pointerId) {
+  const gesture = state.gesture;
+  if (!gesture || gesture.pointerId !== pointerId || gesture.kind !== "stroke" || !gesture.penNavPending) return;
+  if (Math.hypot(gesture.currentClientX - gesture.startClientX, gesture.currentClientY - gesture.startClientY) > 6) {
+    gesture.penNavPending = false;
+    clearPenNavTimer();
+    return;
+  }
+  const page = state.document?.pages.find(item => item.id === gesture.pageId);
+  if (!page) return;
+  clearPenNavTimer();
+  page.history.past.pop();
+  gesture.kind = "pen-nav";
+  gesture.penNavPending = false;
+  gesture.navStartX = gesture.currentClientX;
+  gesture.navStartY = gesture.currentClientY;
+  gesture.navStartPanX = state.panX;
+  gesture.navStartPanY = state.panY;
+  state.isPenNavMode = true;
+  elements.penNavRing.hidden = false;
+  positionPenNavControls(gesture.currentClientX, gesture.currentClientY);
+  updateHistoryButtons();
+  redrawPage(page.id);
+}
+
 function startGesture(event, canvas) {
   const isTouch = event.pointerType === "touch";
   if (isTouch && state.touchLock) { event.preventDefault(); return; }
   if ((isTouch && !state.fingerDraw) || (event.pointerType === "mouse" && state.tool !== "laser")) return;
   const page = state.document?.pages.find(item => item.id === canvas.dataset.pageId);
   if (!page) return;
+  stopPanAnimation();
   const point = pointFromEvent(event, canvas);
   setActivePage(page.id, Number(canvas.closest(".page-shell").dataset.pageIndex));
   if (state.tool === "snapshot") {
@@ -989,11 +1116,18 @@ function startGesture(event, canvas) {
   pushHistory(page);
   const pressureSensitive = event.pointerType === "pen" && state.pressureSensitivity;
   const pressure = eventPointPressure(event, null, pressureSensitive);
+  const penNavPending = state.tool === "pen" && event.pointerType === "pen";
   state.gesture = {
     pointerId: event.pointerId,
     pageId: page.id,
     kind: "stroke",
     canvas,
+    penNavPending,
+    startClientX: event.clientX,
+    startClientY: event.clientY,
+    currentClientX: event.clientX,
+    currentClientY: event.clientY,
+    drawnDistance: 0,
     startTime: Date.now(),
     lastShapePoint: point,
     lastMoveTime: Date.now(),
@@ -1004,6 +1138,12 @@ function startGesture(event, canvas) {
   elements.selectionActions.hidden = true;
   canvas.setPointerCapture(event.pointerId);
   drawPage(page, canvas.closest(".page-shell"));
+  if (penNavPending) {
+    state.penNavTimer = setTimeout(() => {
+      state.penNavTimer = 0;
+      activatePenNavMode(event.pointerId);
+    }, 400);
+  }
 }
 
 function moveGesture(event, canvas) {
@@ -1011,6 +1151,24 @@ function moveGesture(event, canvas) {
   if (!gesture || gesture.pointerId !== event.pointerId || gesture.pageId !== canvas.dataset.pageId) return;
   const page = state.document?.pages.find(item => item.id === gesture.pageId);
   if (!page) return;
+  if (gesture.kind === "pen-nav") {
+    event.preventDefault();
+    setPagePan(
+      gesture.navStartPanX + event.clientX - gesture.navStartX,
+      gesture.navStartPanY + event.clientY - gesture.navStartY,
+    );
+    positionPenNavControls(event.clientX, event.clientY);
+    return;
+  }
+  if (gesture.kind === "stroke") {
+    gesture.currentClientX = event.clientX;
+    gesture.currentClientY = event.clientY;
+    gesture.drawnDistance += Math.hypot(event.clientX - gesture.previous.clientX, event.clientY - gesture.previous.clientY);
+    if (gesture.penNavPending && Math.hypot(event.clientX - gesture.startClientX, event.clientY - gesture.startClientY) > 6) {
+      gesture.penNavPending = false;
+      clearPenNavTimer();
+    }
+  }
   const point = pointFromEvent(event, canvas);
   if (gesture.kind === "laser") {
     event.preventDefault();
@@ -1065,12 +1223,20 @@ function moveGesture(event, canvas) {
 function endGesture(event) {
   const gesture = state.gesture;
   if (!gesture || gesture.pointerId !== event.pointerId) return;
+  clearPenNavTimer();
   const page = state.document?.pages.find(item => item.id === gesture.pageId);
-  if (!page) { state.gesture = null; return; }
+  if (!page) {
+    state.gesture = null;
+    state.isPenNavMode = false;
+    elements.penNavRing.hidden = true;
+    return;
+  }
   const shell = $(`.page-shell[data-page-id="${page.id}"]`, elements.pages);
   if (gesture.kind === "stroke") {
     const duration = Date.now() - gesture.lastMoveTime;
-    const shapedPoints = duration >= 450 ? makeShapePoints(gesture.stroke.points, gesture.canvas.clientWidth, gesture.canvas.clientHeight) : null;
+    const shapedPoints = gesture.drawnDistance > 20 && duration >= 450
+      ? makeShapePoints(gesture.stroke.points, gesture.canvas.clientWidth, gesture.canvas.clientHeight)
+      : null;
     if (shapedPoints) gesture.stroke.points = shapedPoints;
     if (gesture.stroke.points.length > 1) {
       page.strokes.push(gesture.stroke);
@@ -1090,6 +1256,10 @@ function endGesture(event) {
   } else if (gesture.kind === "laser") {
     state.laserTrack.expiresAt = Date.now() + 1800;
     animateLaser(page.id);
+  } else if (gesture.kind === "pen-nav") {
+    state.isPenNavMode = false;
+    elements.penNavRing.hidden = true;
+    schedulePenControlsHide();
   }
   state.gesture = null;
   if (shell) drawPage(page, shell);
@@ -1098,6 +1268,7 @@ function endGesture(event) {
 
 function cancelGesture(event) {
   if (state.gesture?.pointerId !== event.pointerId) return;
+  clearPenNavTimer();
   const gesture = state.gesture;
   const page = state.document?.pages.find(item => item.id === gesture.pageId);
   if (gesture.kind === "stroke") {
@@ -1112,6 +1283,12 @@ function cancelGesture(event) {
     state.laserTrack = null;
     cancelAnimationFrame(state.laserFrame);
     state.laserFrame = 0;
+  } else if (gesture.kind === "pen-nav") {
+    state.isPenNavMode = false;
+    elements.penNavRing.hidden = true;
+    elements.penZoomControls.hidden = true;
+    clearTimeout(state.penControlsHideTimer);
+    state.penControlsHideTimer = 0;
   }
   state.gesture = null;
   if (page) redrawPage(page.id);
@@ -1329,6 +1506,14 @@ function setDockSide(side) {
 }
 
 async function returnToLibrary() {
+  stopPanAnimation();
+  if (state.gesture) cancelGesture({ pointerId: state.gesture.pointerId });
+  clearPenNavTimer();
+  clearTimeout(state.penControlsHideTimer);
+  state.penControlsHideTimer = 0;
+  state.isPenNavMode = false;
+  elements.penNavRing.hidden = true;
+  elements.penZoomControls.hidden = true;
   if (state.document) await flushSave();
   state.pageObserver?.disconnect();
   state.visibleObserver?.disconnect();
@@ -1373,7 +1558,24 @@ function applySelection(action) {
 
 function scrollToPage(pageId) {
   const shell = $(`.page-shell[data-page-id="${pageId}"]`, elements.pages);
-  if (shell) shell.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (!shell) return;
+  stopPanAnimation();
+  const pageRect = elements.pages.getBoundingClientRect();
+  const shellRect = shell.getBoundingClientRect();
+  const shellOffsetY = (shellRect.top - pageRect.top) / state.zoom;
+  const startPanX = state.panX;
+  const startPanY = state.panY;
+  const targetPanY = 16 - shellOffsetY * state.zoom;
+  const startedAt = performance.now();
+  const duration = 240;
+  const animate = now => {
+    const progress = Math.min(1, (now - startedAt) / duration);
+    const eased = 1 - (1 - progress) ** 3;
+    setPagePan(startPanX, startPanY + (targetPanY - startPanY) * eased);
+    if (progress < 1) state.panAnimationFrame = requestAnimationFrame(animate);
+    else state.panAnimationFrame = 0;
+  };
+  state.panAnimationFrame = requestAnimationFrame(animate);
 }
 
 async function addBlankPage(style) {
@@ -1546,7 +1748,8 @@ function captureTouchPointer(pointerId) {
 function handleViewportPointerDown(event) {
   if (event.pointerType !== "touch") return;
   event.preventDefault();
-  if (state.touchLock) return;
+  if (state.touchLock || state.isPenNavMode) return;
+  stopPanAnimation();
   state.touchPoints.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
   if (state.touchPoints.size === 1) {
     state.pinch = null;
@@ -1555,8 +1758,8 @@ function handleViewportPointerDown(event) {
       pointerId: event.pointerId,
       clientX: event.clientX,
       clientY: event.clientY,
-      scrollLeft: elements.pagesViewport.scrollLeft,
-      scrollTop: elements.pagesViewport.scrollTop,
+      panX: state.panX,
+      panY: state.panY,
     };
     captureTouchPointer(event.pointerId);
     return;
@@ -1572,7 +1775,7 @@ function handleViewportPointerDown(event) {
 function handleViewportPointerMove(event) {
   if (event.pointerType !== "touch" || !state.touchPoints.has(event.pointerId)) return;
   event.preventDefault();
-  if (state.touchLock) return;
+  if (state.touchLock || state.isPenNavMode) return;
   const point = { clientX: event.clientX, clientY: event.clientY };
   state.touchPoints.set(event.pointerId, point);
   if (state.touchPoints.size >= 2 && state.pinch) {
@@ -1585,8 +1788,10 @@ function handleViewportPointerMove(event) {
   }
   if (state.fingerDraw && state.gesture?.pointerId === event.pointerId) return;
   if (state.touchPan?.pointerId === event.pointerId) {
-    elements.pagesViewport.scrollLeft = state.touchPan.scrollLeft - (point.clientX - state.touchPan.clientX);
-    elements.pagesViewport.scrollTop = state.touchPan.scrollTop - (point.clientY - state.touchPan.clientY);
+    setPagePan(
+      state.touchPan.panX + point.clientX - state.touchPan.clientX,
+      state.touchPan.panY + point.clientY - state.touchPan.clientY,
+    );
   }
 }
 
@@ -1605,8 +1810,8 @@ function handleViewportPointerEnd(event) {
       pointerId: remaining[0],
       clientX: remaining[1].clientX,
       clientY: remaining[1].clientY,
-      scrollLeft: elements.pagesViewport.scrollLeft,
-      scrollTop: elements.pagesViewport.scrollTop,
+      panX: state.panX,
+      panY: state.panY,
     };
   } else {
     state.touchPan = null;
@@ -1676,7 +1881,19 @@ function attachEvents() {
   elements.zoomObserver.observe(elements.pages);
   elements.zoomOut.addEventListener("click", () => changeZoom(state.zoom - 0.1));
   elements.zoomIn.addEventListener("click", () => changeZoom(state.zoom + 0.1));
-  elements.zoomReset.addEventListener("click", () => changeZoom(1));
+  elements.zoomReset.addEventListener("click", resetPageView);
+  elements.penZoomIn.addEventListener("click", () => {
+    changeZoom(state.zoom + 0.1, state.penNavAnchor?.x, state.penNavAnchor?.y);
+    schedulePenControlsHide();
+  });
+  elements.penZoomOut.addEventListener("click", () => {
+    changeZoom(state.zoom - 0.1, state.penNavAnchor?.x, state.penNavAnchor?.y);
+    schedulePenControlsHide();
+  });
+  elements.penZoomReset.addEventListener("click", () => {
+    resetPageView();
+    schedulePenControlsHide();
+  });
   elements.pages.addEventListener("pointerdown", event => {
     const canvas = event.target.closest(".ink-layer");
     if (canvas) startGesture(event, canvas);
