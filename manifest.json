@@ -1,0 +1,24 @@
+{
+  "id": "./",
+  "name": "NEXORA Notes — مساحة كتابة هادئة",
+  "short_name": "NEXORA",
+  "description": "قارئ PDF ودفتر كتابة بالقلم، محفوظ محلياً ويعمل دون اتصال.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#f5f2eb",
+  "theme_color": "#f5f2eb",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='144' fill='%231c6258'/%3E%3Cpath d='M142 365V147h53l139 147V147h53v218h-53L195 218v147z' fill='%23f4ead6'/%3E%3C/svg%3E",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
